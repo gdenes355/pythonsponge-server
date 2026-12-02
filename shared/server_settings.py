@@ -1,6 +1,5 @@
 import os
 
-from shared.admin_list import ADMINS
 from shared.models import ServerSettings, AuthProvider, AIProvider
 
 
@@ -19,7 +18,7 @@ def _load_settings_from_env() -> ServerSettings:
         msal_tenant_id=os.getenv('MSAL_TENANT_ID', None),
         utils_pwd=os.getenv('UTILS_PW', None),
         jwt_sercret_key=os.getenv('JWT_SECRET_KEY'),
-        admin_accounts=ADMINS.copy(),
+        admin_accounts=[],  # filled from .env and the db by shared.teachers.load_teachers at startup
         server_dir = os.path.normpath(f'{os.getcwd()}'),
         fernet_key=os.getenv('ENC_KEY'),
         site_url=site_url,

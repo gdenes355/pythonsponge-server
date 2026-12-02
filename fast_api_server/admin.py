@@ -5,6 +5,7 @@ import zipfile
 import io
 import pathlib
 import os
+import re
 import shutil
 from collections import deque
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ from shared.server_settings import server_settings
 from fast_api_server.auth import get_current_user, is_admin
 from fast_api_server.utils.excel_export_utils import write_results_to_xlsx
 from shared.maintenance import MaintenanceService
+from shared.teachers import TeacherSource, get_teachers_with_sources, normalise_email
 
 admin_router = APIRouter(
     prefix='/admin'
@@ -392,6 +394,87 @@ async def restart_ws_server(teacher_user=Depends(get_teacher_user)):
     if res != 0:
         raise HTTPException(status_code=500, detail='failed to restart ws server')
     return {'res': 'succ'}
+
+
+@admin_router.post('/restart-api', tags=['Server tools'], summary='Restart the API server', status_code=202, openapi_extra=since(1.0))
+async def restart_api_server(teacher_user=Depends(get_teacher_user)):
+    """Restart the API server. Returns before the restart, so expect a few seconds of outage."""
+    try:
+        MaintenanceService().schedule_api_restart()
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    return {'res': 'started'}
+
+
+@admin_router.post('/restart-all', tags=['Server tools'], summary='Restart the ws and API servers', status_code=202, openapi_extra=since(1.0))
+async def restart_all_servers(teacher_user=Depends(get_teacher_user)):
+    """Restart the ws server, then the API server (e.g. to apply teacher changes).
+
+    Returns before the API restart, so expect a few seconds of outage.
+    """
+    maintenance = MaintenanceService()
+    try:
+        maintenance._ensure_deployable()
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    if maintenance.restart_ws_server() != 0:
+        raise HTTPException(status_code=500, detail='failed to restart ws server')
+    maintenance.schedule_api_restart()
+    return {'res': 'started'}
+
+
+## ----------------
+## teachers
+## ----------------
+class TeacherDto(BaseModel):
+    email: str
+
+
+@admin_router.get('/teachers', tags=['Teachers'], summary='List teachers', openapi_extra=since(1.0))
+async def list_teachers(teacher_user=Depends(get_teacher_user)):
+    """List all teachers with every source they come from (`env`, `db`).
+
+    `active` says whether the running server already treats them as a teacher. It differs from the
+    sources until the servers are restarted (see `/restart-all`).
+    """
+    teachers = await get_teachers_with_sources(db)
+    emails = sorted(set(teachers) | set(server_settings.admin_accounts))
+    return {
+        'teachers': [
+            {'email': email, 'sources': teachers.get(email, []), 'active': email in server_settings.admin_accounts}
+            for email in emails
+        ],
+        'restart_required': set(teachers) != set(server_settings.admin_accounts),
+    }
+
+
+@admin_router.post('/teachers', tags=['Teachers'], summary='Add teacher', openapi_extra=since(1.0))
+async def add_teacher(body: TeacherDto, teacher_user=Depends(get_teacher_user)):
+    """Add a teacher to the server db. Takes effect after the servers are restarted (see `/restart-all`)."""
+    email = normalise_email(body.email)
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+        raise HTTPException(status_code=400, detail='invalid email address')
+    await db.add_teacher(email, added_by=teacher_user)
+    return {'res': 'succ', 'restart_required': True}
+
+
+@admin_router.delete('/teachers/{email}', tags=['Teachers'], summary='Remove teacher', openapi_extra=since(1.0))
+async def remove_teacher(email: str, teacher_user=Depends(get_teacher_user)):
+    """Remove a teacher from the server db. Teachers from .env (the install config) can't be removed through the API.
+
+    Takes effect after the servers are restarted (see `/restart-all`).
+    """
+    email = normalise_email(email)
+    teachers = await get_teachers_with_sources(db)
+    sources = teachers.get(email)
+    if not sources:
+        raise HTTPException(status_code=404, detail='not a teacher')
+    if TeacherSource.DB not in sources:
+        raise HTTPException(status_code=409, detail='teacher comes from TEACHER_LIST in the install config, and can only be removed there (then rerun the install)')
+    if len(teachers) == 1:
+        raise HTTPException(status_code=409, detail='cannot remove the last teacher')
+    await db.remove_teacher(email)
+    return {'res': 'succ', 'restart_required': True, 'remaining_sources': [s for s in sources if s != TeacherSource.DB]}
 
 
 @admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202, openapi_extra=since(1.0))

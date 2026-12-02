@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from shared.db import database
 from shared.logging import logger
 from shared.server_settings import server_settings
+from shared.teachers import load_teachers
 
 
 
@@ -130,6 +131,7 @@ async def handle_ws_connection(websocket):
         print('terminating connection')
 
 async def main():
+     await load_teachers(db)  # teacher changes apply after a restart
      async with websockets.serve(handle_ws_connection, 'localhost', 5002):
         print("✅ WebSocket server started on ws://localhost:5002")
         await asyncio.Future()  # run forever

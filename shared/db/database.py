@@ -82,6 +82,20 @@ class Database(ABC):
     async def record_ai_help_with_challenge(self, user: str, book: str, challenge: str):
         pass
 
+    @abstractmethod
+    async def get_teachers(self) -> List[str]:
+        """Emails of teachers added through the API (lower case)."""
+        pass
+
+    @abstractmethod
+    async def add_teacher(self, email: str, added_by: str):
+        pass
+
+    @abstractmethod
+    async def remove_teacher(self, email: str) -> bool:
+        """Returns False if the teacher was not in the db."""
+        pass
+
     def _standardise_username(self, user: str):
         return user.split('@')[0].lower()
 

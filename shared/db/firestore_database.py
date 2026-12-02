@@ -208,6 +208,22 @@ class FirestoreDatabase(Database):
 
         return await tx_fn(tx)
 
+    async def get_teachers(self) -> List[str]:
+        return [doc.id async for doc in self.__firestore.collection('teachers').stream()]
+
+    async def add_teacher(self, email: str, added_by: str):
+        await self.__firestore.collection('teachers').document(email.lower()).set({
+            'added_by': added_by.lower(),
+            'added_at': firestore.SERVER_TIMESTAMP,
+        })
+
+    async def remove_teacher(self, email: str) -> bool:
+        doc_ref = self.__firestore.collection('teachers').document(email.lower())
+        if not (await doc_ref.get()).exists:
+            return False
+        await doc_ref.delete()
+        return True
+
     def _compute_result_update(self, outcome: bool, code: str):
         if outcome:
             return {

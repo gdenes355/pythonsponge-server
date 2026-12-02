@@ -387,30 +387,53 @@ async def delete_book(path: str, teacher_user=Depends(get_teacher_user)):
 ## ----------------
 ## server tools
 ## ----------------
-@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server', openapi_extra=since(0.1))
-async def restart_ws_server(teacher_user=Depends(get_teacher_user)):
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+class RestartDoneResponse(BaseModel):
+    res: Literal['succ'] = Field('succ', description='The restart has completed.')
+
+
+class RestartStartedResponse(BaseModel):
+    res: Literal['started'] = Field('started', description='The API restart is scheduled and happens about '
+                                                           'a second after this response.')
+
+
+_RESTART_WS_FAILED = {500: {'model': ErrorResponse, 'description': 'The ws server could not be restarted'}}
+_NOT_DEPLOYED = {501: {'model': ErrorResponse, 'description': 'Not a server installed via tools/install.sh '
+                                                              '(e.g. local development)'}}
+
+
+@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server', response_model=RestartDoneResponse,
+                   responses=_RESTART_WS_FAILED, openapi_extra=since(0.1))
+async def restart_ws_server(teacher_user=Depends(get_teacher_user)) -> RestartDoneResponse:
     """Restart the ws server"""
     res = MaintenanceService().restart_ws_server()
     if res != 0:
         raise HTTPException(status_code=500, detail='failed to restart ws server')
-    return {'res': 'succ'}
+    return RestartDoneResponse()
 
 
-@admin_router.post('/restart-api', tags=['Server tools'], summary='Restart the API server', status_code=202, openapi_extra=since(1.0))
-async def restart_api_server(teacher_user=Depends(get_teacher_user)):
+@admin_router.post('/restart-api', tags=['Server tools'], summary='Restart the API server', status_code=202,
+                   response_model=RestartStartedResponse, responses=_NOT_DEPLOYED, openapi_extra=since(1.0))
+async def restart_api_server(teacher_user=Depends(get_teacher_user)) -> RestartStartedResponse:
     """Restart the API server. Returns before the restart, so expect a few seconds of outage."""
     try:
         MaintenanceService().schedule_api_restart()
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
-    return {'res': 'started'}
+    return RestartStartedResponse()
 
 
-@admin_router.post('/restart-all', tags=['Server tools'], summary='Restart the ws and API servers', status_code=202, openapi_extra=since(1.0))
-async def restart_all_servers(teacher_user=Depends(get_teacher_user)):
+@admin_router.post('/restart-all', tags=['Server tools'], summary='Restart the ws and API servers', status_code=202,
+                   response_model=RestartStartedResponse, responses={**_RESTART_WS_FAILED, **_NOT_DEPLOYED},
+                   openapi_extra=since(1.0))
+async def restart_all_servers(teacher_user=Depends(get_teacher_user)) -> RestartStartedResponse:
     """Restart the ws server, then the API server (e.g. to apply teacher changes).
 
-    Returns before the API restart, so expect a few seconds of outage.
+    The ws restart completes before this returns; the API restart happens just after, so expect a few
+    seconds of outage.
     """
     maintenance = MaintenanceService()
     try:
@@ -420,7 +443,7 @@ async def restart_all_servers(teacher_user=Depends(get_teacher_user)):
     if maintenance.restart_ws_server() != 0:
         raise HTTPException(status_code=500, detail='failed to restart ws server')
     maintenance.schedule_api_restart()
-    return {'res': 'started'}
+    return RestartStartedResponse()
 
 
 ## ----------------
@@ -452,10 +475,6 @@ class TeacherChangeResponse(BaseModel):
 class TeacherRemovedResponse(TeacherChangeResponse):
     remaining_sources: List[TeacherSource] = Field(
         description='Sources the teacher still comes from. If not empty, they remain a teacher.')
-
-
-class ErrorResponse(BaseModel):
-    detail: str
 
 
 @admin_router.get('/teachers', tags=['Teachers'], summary='List teachers', response_model=TeacherListResponse,

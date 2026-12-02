@@ -20,7 +20,7 @@ if [[ -z "$ZIP_URL" ]]; then
 fi
 
 echo "Downloading asset: $ZIP_URL"
-TMP_ZIP="/tmp/build.zip"
+TMP_ZIP=$(mktemp --suffix=.zip)
 curl -sSfL "$ZIP_URL" -o "$TMP_ZIP"
 
 # Clean existing app-new

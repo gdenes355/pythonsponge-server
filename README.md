@@ -118,7 +118,7 @@ sudo ./install.sh
 ```
 
 ## Database
-The repo is structured such that you could plug in a variety of db solutions. The current public implementation supports **Google Firesfore / Firebase**.
+The repo is structured such that you could plug in a variety of db solutions. The current public implementation supports **Google Firestore / Firebase**.
 
 ### Google Firestore / Firebase
 First, create a new Firebase project at https://console.firebase.google.com/. Enable the Firestore database.
@@ -165,9 +165,9 @@ This GitHub repository does not (and should not) contain any secret keys. The se
 * `AUTH_PROVIDER`: `MSAL` or `GOOGLE`
 * `MSAL_CLIENT_ID`, `MSAL_TENANT_ID`: non-sensitive information for Microsoft login
 * `GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`: information for Google login (**`GOOGLE_AUTH_CLIENT_SECRET` is sensitive**)
-* `RESULTS_PROTOCOL`: locally `ws` at the moment, but can be updated if needed. This determines whether the Flask server will try to promote the WebSocket endpoint.
+* `RESULTS_PROTOCOL`: locally `ws` at the moment, but can be updated if needed. This determines whether the FastAPI server will try to promote the WebSocket endpoint.
 * `UTILS_PW`: locally `debugPassword`; this is the strong password that protects the `/api/utils/ip` endpoint (which reveals the server IP) — WIP
-* `CAN_EDIT_SERVER_BOOKS_FOLDER`: `True` or `False`; specifies whether the `/books/` folder can be edited on the server from the teacher portal. This should be false if you set up some git-based version control system, otherwise `True` makes most sense.
+* `CAN_EDIT_BOOKS_FOLDER`: `True` or `False`; specifies whether the `/books/` folder can be edited on the server from the teacher portal. This should be false if you set up some git-based version control system, otherwise `True` makes most sense.
 
 Note that `pythonsponge-google-creds.json` is not committed to the repo. You will need to download the test service account's credentials from [https://console.cloud.google.com/iam-admin/iam](https://console.cloud.google.com/iam-admin/iam).
 

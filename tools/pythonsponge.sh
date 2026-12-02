@@ -14,7 +14,8 @@ print_help() {
     echo "Usage: $0 [command]"
     echo
     echo "Available commands:"
-    echo "  redeploy            Pulls latest server code and restarts the Python server"
+    echo "  redeploy [--silent] Pulls latest server code and restarts the Python servers"
+    echo "                      (--silent: don't follow the server log afterwards)"
     echo "  pull-server-latest  Pulls the latest Git version of the Python server"
     echo "  restart-nginx       Updates nginx config and restarts nginx"
     echo "  redeploy-frontend   Redeploys the frontend (React)"
@@ -24,7 +25,12 @@ print_help() {
 
 case "$1" in
     redeploy)
-        sudo "$SCRIPT_DIR/redeploy.sh"
+        # run as the service user so repo files stay owned by it (the admin API redeploys as that user too)
+        # the journal is followed here (as root) rather than inside the script, as the service user can't read it
+        sudo -u pythonsponge "$SCRIPT_DIR/redeploy.sh" --silent
+        if [ "$2" != "--silent" ]; then
+            sudo journalctl -u fast_api_server.service -f
+        fi
         ;;
     pull-server-latest)
         sudo "$SCRIPT_DIR/pull-server-latest.sh"
@@ -33,7 +39,7 @@ case "$1" in
         sudo "$SCRIPT_DIR/restart-nginx.sh"
         ;;
     redeploy-frontend)
-        sudo "$SCRIPT_DIR/redeploy-frontend.sh"
+        sudo -u pythonsponge "$SCRIPT_DIR/redeploy-frontend.sh"
         ;;
     rerun-install)
         cd ~

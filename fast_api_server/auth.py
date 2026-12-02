@@ -14,7 +14,9 @@ from pydantic import BaseModel
 
 from shared.db import database
 from shared.models import AuthProvider
+from fast_api_server.utils.open_api_utils import since
 from shared.server_settings import server_settings
+from shared.version import SERVER_VERSION
 
 auth_router = APIRouter()
 
@@ -28,7 +30,7 @@ class TokenDto(BaseModel):
 
 
 
-@auth_router.post('/token', tags=['Authentication'], summary='Authentication')
+@auth_router.post('/token', tags=['Authentication'], summary='Authentication', openapi_extra=since(0.1))
 async def exchange_token(body: Optional[TokenDto]):
     """Exchange credentials or tokens to receive a JWT token."""
     book_url = body.bookUrl
@@ -56,7 +58,7 @@ async def exchange_token(body: Optional[TokenDto]):
     access_token = create_access_token(identity=email)
     return {'access_token': access_token}
 
-@auth_router.post('logout', tags=['Authentication'], summary='Logout')
+@auth_router.post('logout', tags=['Authentication'], summary='Logout', openapi_extra=since(0.1))
 def logout():
     """End the current session."""
     # as we are authenticating with a Bearer token, we could ban-list the token
@@ -96,7 +98,7 @@ def create_access_token(identity: str, expires_delta: timedelta = timedelta(hour
     if server_settings.ai_provider is not None:
         roles.append('ai-enabled')
     identity_enc = fernet.encrypt(identity.encode('utf-8')).decode('utf-8')
-    to_encode = {'sub': identity_enc, 'roles': roles}
+    to_encode = {'sub': identity_enc, 'roles': roles, 'server_version': SERVER_VERSION}
     expire = datetime.now(timezone.utc) + expires_delta
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, server_settings.jwt_sercret_key, algorithm='HS256')

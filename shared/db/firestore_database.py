@@ -10,7 +10,7 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from shared.db.database import Database
-from shared.models import ClassModel
+from shared.models import ClassModel, DbTeacher
 
 # Firestore 'in' / 'not-in' queries support at most 30 comparison values.
 _FIRESTORE_IN_LIMIT = 30
@@ -207,6 +207,47 @@ class FirestoreDatabase(Database):
             return old_last_help_at
 
         return await tx_fn(tx)
+
+    # All teachers live in one document (one read): teachers/all = {email: {added_by, added_at}}.
+    # Writes are read-modify-write transactions on the whole document, so emails (which contain dots)
+    # are only ever map keys, never Firestore field paths.
+
+    def _teachers_doc_ref(self):
+        return self.__firestore.collection('teachers').document('all')
+
+    async def get_teachers(self) -> List[DbTeacher]:
+        data = (await self._teachers_doc_ref().get()).to_dict() or {}
+        return [DbTeacher(email=email, added_by=info.get('added_by'), added_at=info.get('added_at'))
+                for email, info in data.items()]
+
+    async def add_teacher(self, email: str, added_by: str):
+        doc_ref = self._teachers_doc_ref()
+        email = email.lower()
+
+        @async_transactional
+        async def tx_fn(tx):
+            data = (await doc_ref.get(transaction=tx)).to_dict() or {}
+            if email in data:
+                return
+            data[email] = {'added_by': added_by.lower(), 'added_at': firestore.SERVER_TIMESTAMP}
+            tx.set(doc_ref, data)
+
+        await tx_fn(self.__firestore.transaction())
+
+    async def remove_teacher(self, email: str) -> bool:
+        doc_ref = self._teachers_doc_ref()
+        email = email.lower()
+
+        @async_transactional
+        async def tx_fn(tx):
+            data = (await doc_ref.get(transaction=tx)).to_dict() or {}
+            if email not in data:
+                return False
+            del data[email]
+            tx.set(doc_ref, data)
+            return True
+
+        return await tx_fn(self.__firestore.transaction())
 
     def _compute_result_update(self, outcome: bool, code: str):
         if outcome:

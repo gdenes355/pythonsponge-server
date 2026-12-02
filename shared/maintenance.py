@@ -40,6 +40,20 @@ class MaintenanceService:
         logger.info(f'Restart ws server result: {res}')
         return res
 
+    def schedule_api_restart(self, delay_seconds: int = 1):
+        """Restart fast_api_server after a short delay, so the current response can be sent first.
+
+        systemd kills everything this process started when it stops the service, including the restart
+        command itself, but by then the restart job is queued in systemd and completes anyway.
+        """
+        self._ensure_deployable()
+        logger.info(f'Restarting fast_api_server in {delay_seconds}s')
+        subprocess.Popen(
+            ['bash', '-c', f'sleep {int(delay_seconds)}; sudo /bin/systemctl restart fast_api_server.service'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
     def redeploy_server(self) -> Path:
         """Start tools/redeploy.sh in the background and return the path of its log file.
 
@@ -75,7 +89,7 @@ class MaintenanceService:
 
     def _ensure_deployable(self):
         if sys.platform != 'linux' or not _DEPLOYED_DIR.is_dir():
-            raise RuntimeError('redeploy is only available on a server installed via tools/install.sh')
+            raise RuntimeError('only available on a server installed via tools/install.sh')
 
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent / 'tools'

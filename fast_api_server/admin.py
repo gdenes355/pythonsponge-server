@@ -5,10 +5,11 @@ import zipfile
 import io
 import pathlib
 import os
+import re
 import shutil
 from collections import deque
 from datetime import datetime, timezone
-from typing import List, Optional, Union
+from typing import List, Literal, Optional, Union
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
@@ -24,6 +25,7 @@ from shared.server_settings import server_settings
 from fast_api_server.auth import get_current_user, is_admin
 from fast_api_server.utils.excel_export_utils import write_results_to_xlsx
 from shared.maintenance import MaintenanceService
+from shared.teachers import TeacherRecord, TeacherSource, get_teachers_with_sources, normalise_email
 
 admin_router = APIRouter(
     prefix='/admin'
@@ -385,39 +387,207 @@ async def delete_book(path: str, teacher_user=Depends(get_teacher_user)):
 ## ----------------
 ## server tools
 ## ----------------
-@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server', openapi_extra=since(0.1))
-async def restart_ws_server(teacher_user=Depends(get_teacher_user)):
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+class RestartDoneResponse(BaseModel):
+    res: Literal['succ'] = Field('succ', description='The restart has completed.')
+
+
+class RestartStartedResponse(BaseModel):
+    res: Literal['started'] = Field('started', description='The API restart is scheduled and happens about '
+                                                           'a second after this response.')
+
+
+_RESTART_WS_FAILED = {500: {'model': ErrorResponse, 'description': 'The ws server could not be restarted'}}
+_NOT_DEPLOYED = {501: {'model': ErrorResponse, 'description': 'Not a server installed via tools/install.sh '
+                                                              '(e.g. local development)'}}
+
+
+@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server', response_model=RestartDoneResponse,
+                   responses=_RESTART_WS_FAILED, openapi_extra=since(0.1))
+async def restart_ws_server(teacher_user=Depends(get_teacher_user)) -> RestartDoneResponse:
     """Restart the ws server"""
     res = MaintenanceService().restart_ws_server()
     if res != 0:
         raise HTTPException(status_code=500, detail='failed to restart ws server')
-    return {'res': 'succ'}
+    return RestartDoneResponse()
 
 
-@admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202, openapi_extra=since(1.0))
-async def redeploy_server(teacher_user=Depends(get_teacher_user)):
+@admin_router.post('/restart-api', tags=['Server tools'], summary='Restart the API server', status_code=202,
+                   response_model=RestartStartedResponse, responses=_NOT_DEPLOYED, openapi_extra=since(1.0))
+async def restart_api_server(teacher_user=Depends(get_teacher_user)) -> RestartStartedResponse:
+    """Restart the API server. Returns before the restart, so expect a few seconds of outage."""
+    try:
+        MaintenanceService().schedule_api_restart()
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    return RestartStartedResponse()
+
+
+@admin_router.post('/restart-all', tags=['Server tools'], summary='Restart the ws and API servers', status_code=202,
+                   response_model=RestartStartedResponse, responses={**_RESTART_WS_FAILED, **_NOT_DEPLOYED},
+                   openapi_extra=since(1.0))
+async def restart_all_servers(teacher_user=Depends(get_teacher_user)) -> RestartStartedResponse:
+    """Restart the ws server, then the API server (e.g. to apply teacher changes).
+
+    The ws restart completes before this returns; the API restart happens just after, so expect a few
+    seconds of outage.
+    """
+    maintenance = MaintenanceService()
+    try:
+        maintenance._ensure_deployable()
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    if maintenance.restart_ws_server() != 0:
+        raise HTTPException(status_code=500, detail='failed to restart ws server')
+    maintenance.schedule_api_restart()
+    return RestartStartedResponse()
+
+
+## ----------------
+## teachers
+## ----------------
+class TeacherDto(BaseModel):
+    email: str = Field(description='Email address of the teacher to add. Stored lower case.', examples=['jane.doe@school.com'])
+
+
+class TeacherInfo(BaseModel):
+    email: str = Field(description='Lower-case email address.', examples=['jane.doe@school.com'])
+    sources: List[TeacherSource] = Field(
+        description='Every source the teacher comes from: `env` (TEACHER_LIST in the install config) and/or `db` '
+                    '(added through this API). Empty if just removed but still active until the next restart.')
+    active: bool = Field(description='Whether the running server already treats them as a teacher. '
+                                     'Differs from `sources` until the servers are restarted (see `/restart-all`).')
+    added_by: Optional[str] = Field(None, description='Teacher who added them through this API. '
+                                                      'Null unless `sources` contains `db`.',
+                                    examples=['john.smith@school.com'])
+    added_at: Optional[datetime] = Field(None, description='When they were added through this API. '
+                                                           'Null unless `sources` contains `db`.')
+
+
+class TeacherListResponse(BaseModel):
+    teachers: List[TeacherInfo] = Field(description='Sorted by email.')
+    restart_required: bool = Field(description='True if any change is waiting for a restart (see `/restart-all`).')
+
+
+class TeacherChangeResponse(BaseModel):
+    res: Literal['succ'] = 'succ'
+    restart_required: bool = Field(True, description='Always true: changes apply after a restart (see `/restart-all`).')
+
+
+class TeacherRemovedResponse(TeacherChangeResponse):
+    remaining_sources: List[TeacherSource] = Field(
+        description='Sources the teacher still comes from. If not empty, they remain a teacher.')
+
+
+@admin_router.get('/teachers', tags=['Teachers'], summary='List teachers', response_model=TeacherListResponse,
+                  openapi_extra=since(1.0))
+async def list_teachers(teacher_user=Depends(get_teacher_user)) -> TeacherListResponse:
+    """List all teachers with every source they come from, and whether they are active on the running server."""
+    teachers = await get_teachers_with_sources(db)
+    active = set(server_settings.admin_accounts)
+    teacher_infos = []
+    for email in sorted(set(teachers) | active):
+        record = teachers.get(email, TeacherRecord())  # missing: removed, but active until the next restart
+        teacher_infos.append(TeacherInfo(email=email, sources=record.sources, active=email in active,
+                                         added_by=record.added_by, added_at=record.added_at))
+    return TeacherListResponse(
+        teachers=teacher_infos,
+        restart_required=set(teachers) != active,
+    )
+
+
+@admin_router.post('/teachers', tags=['Teachers'], summary='Add teacher', response_model=TeacherChangeResponse,
+                   responses={400: {'model': ErrorResponse, 'description': 'Invalid email address'}},
+                   openapi_extra=since(1.0))
+async def add_teacher(body: TeacherDto, teacher_user=Depends(get_teacher_user)) -> TeacherChangeResponse:
+    """Add a teacher to the server db. Takes effect after the servers are restarted (see `/restart-all`)."""
+    email = normalise_email(body.email)
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+        raise HTTPException(status_code=400, detail='invalid email address')
+    await db.add_teacher(email, added_by=teacher_user)
+    return TeacherChangeResponse()
+
+
+@admin_router.delete('/teachers/{email}', tags=['Teachers'], summary='Remove teacher', response_model=TeacherRemovedResponse,
+                     responses={
+                         404: {'model': ErrorResponse, 'description': 'Not a teacher'},
+                         409: {'model': ErrorResponse, 'description': 'Teacher is not in the db (only in the install '
+                                                                      'config), or is the last teacher'},
+                     },
+                     openapi_extra=since(1.0))
+async def remove_teacher(email: str, teacher_user=Depends(get_teacher_user)) -> TeacherRemovedResponse:
+    """Remove a teacher from the server db. Teachers from the install config (TEACHER_LIST) can't be removed
+    through the API. Takes effect after the servers are restarted (see `/restart-all`).
+    """
+    email = normalise_email(email)
+    teachers = await get_teachers_with_sources(db)
+    sources = teachers[email].sources if email in teachers else []
+    if not sources:
+        raise HTTPException(status_code=404, detail='not a teacher')
+    if TeacherSource.DB not in sources:
+        raise HTTPException(status_code=409, detail='teacher comes from TEACHER_LIST in the install config, and can only be removed there (then rerun the install)')
+    if len(teachers) == 1:
+        raise HTTPException(status_code=409, detail='cannot remove the last teacher')
+    await db.remove_teacher(email)
+    return TeacherRemovedResponse(remaining_sources=[s for s in sources if s != TeacherSource.DB])
+
+
+
+class RedeployServerResponse(BaseModel):
+    res: Literal['started'] = Field('started', description='The redeploy is running in the background.')
+    log: str = Field(description='Path of the redeploy log on the server.',
+                     examples=['/home/pythonsponge/deployed/redeploy-server.log'])
+
+
+class RedeployFrontendResponse(BaseModel):
+    res: Literal['succ'] = Field('succ', description='The new frontend is live.')
+    output: str = Field(description='The last 2000 characters of the redeploy script output.')
+
+
+class RedeployFailure(BaseModel):
+    error: str = Field(examples=['frontend redeploy failed'])
+    output: str = Field(description='The last 2000 characters of the redeploy script output.')
+
+
+class RedeployFailedResponse(BaseModel):
+    detail: RedeployFailure
+
+
+@admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202,
+                   response_model=RedeployServerResponse, responses=_NOT_DEPLOYED, openapi_extra=since(1.0))
+async def redeploy_server(teacher_user=Depends(get_teacher_user)) -> RedeployServerResponse:
     """Pull the latest server code, install requirements and restart both servers.
 
     Returns immediately: the redeploy runs in the background and the API restarts at the end,
     so expect a short outage. Poll the server version (e.g. by logging in again) to confirm it is back.
+    If it never restarts, the redeploy failed: see the log on the server.
     """
     try:
         log_path = MaintenanceService().redeploy_server()
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
-    return {'res': 'started', 'log': str(log_path)}
+    return RedeployServerResponse(log=str(log_path))
 
 
-@admin_router.post('/redeploy-frontend', tags=['Server tools'], summary='Redeploy the frontend', openapi_extra=since(1.0))
-async def redeploy_frontend(teacher_user=Depends(get_teacher_user)):
+@admin_router.post('/redeploy-frontend', tags=['Server tools'], summary='Redeploy the frontend',
+                   response_model=RedeployFrontendResponse,
+                   responses={500: {'model': RedeployFailedResponse, 'description': 'The redeploy script failed '
+                                                                                    'or timed out; the old frontend stays live'},
+                              **_NOT_DEPLOYED},
+                   openapi_extra=since(1.0))
+async def redeploy_frontend(teacher_user=Depends(get_teacher_user)) -> RedeployFrontendResponse:
     """Download the latest python-frontend GitHub release and swap it in. Reload the page afterwards."""
     try:
         ok, output = await asyncio.to_thread(MaintenanceService().redeploy_frontend)
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
     if not ok:
-        raise HTTPException(status_code=500, detail={'error': 'frontend redeploy failed', 'output': output})
-    return {'res': 'succ', 'output': output}
+        failure = RedeployFailure(error='frontend redeploy failed', output=output)
+        raise HTTPException(status_code=500, detail=failure.model_dump())
+    return RedeployFrontendResponse(output=output)
 
 ## ----------------
 ## AI helpers

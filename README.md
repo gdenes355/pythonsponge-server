@@ -44,7 +44,9 @@ By default we store all data in Google Firestore, which is a NoSQL database. The
 
 **How do I add a new `admin/teacher`?**
 
-> Teachers are currently hard-coded in `shared/admin_list.py`. Edit this locally on the deployment server.
+> Teachers can add or remove teachers from the teacher UI (server v1.0+). Changes take effect after restarting the servers (`/api/admin/restart-all`, or `pythonsponge redeploy`).
+>
+> Teachers are merged from the server database (managed from the UI) and `TEACHER_LIST` in the install config (`pythonsponge-config.env`, written to `.env` when you rerun the install). Only database teachers can be removed from the UI. `shared/admin_list.py` was removed in v1.0; see [Upgrading from v0.9 to v1.0](#upgrading-from-v09-to-v10).
 
 **How do I add a new book?**
 
@@ -119,14 +121,13 @@ sudo ./install.sh
 
 ## Upgrading from v0.9 to v1.0
 
-From v1.0, redeploys (including from the teacher UI) run as the `pythonsponge` user, and root-run tools live in a root-owned copy installed by `pythonsponge update-tools`. v0.9 redeployed as root, leaving root-owned files in `/home/pythonsponge/deployed`, which block v1.0 redeploys.
+**The teacher list has moved.** Teachers now come from `TEACHER_LIST` in the install config (`pythonsponge-config.env`) and from the teacher UI. `shared/admin_list.py` has been removed. A plain `pythonsponge redeploy` fails on v0.9 servers ("local changes to shared/admin_list.py would be overwritten"), as the old installer wrote teachers into that file.
 
-Run the redeploy twice:
+1. Put **every** teacher in `TEACHER_LIST` in `pythonsponge-config.env`, in your home folder. Current teachers are in `/home/pythonsponge/deployed/server/shared/admin_list.py`; anyone left out loses teacher access.
+2. `pythonsponge rerun-install`: fixes file ownership, installs the v1.0 tools, discards the local `admin_list.py`, pulls v1.0 and writes `TEACHER_LIST` to `.env`.
+3. `pythonsponge redeploy`: restarts the servers on v1.0.
 
-```bash
-pythonsponge redeploy   # v0.9 tools pull v1.0; Ctrl+C once it is following the log
-pythonsponge redeploy   # v1.0 tools: installs tools, fixes ownership, redeploys
-```
+Redeploys from the teacher UI only work after this.
 
 The UI redeploy only works after this. If a UI redeploy later fails with `Permission denied`, run `pythonsponge update-tools`.
 
@@ -176,6 +177,7 @@ This GitHub repository does not (and should not) contain any secret keys. The se
 * `ENC_KEY`: placeholder Fernet key, feel free to replace with any other valid Fernet key
 * `GOOGLE_APPLICATION_CREDENTIALS`: locally `pythonsponge-google-creds.json`, auto-populated by Google on the server.
 * `AUTH_PROVIDER`: `MSAL` or `GOOGLE`
+* `TEACHER_LIST`: quoted, semicolon-separated teacher emails, e.g. `"a@school.com;b@school.com"`. Set from `TEACHER_LIST` in the install config, which is the source of truth: rerunning the install script overwrites it.
 * `MSAL_CLIENT_ID`, `MSAL_TENANT_ID`: non-sensitive information for Microsoft login
 * `GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`: information for Google login (**`GOOGLE_AUTH_CLIENT_SECRET` is sensitive**)
 * `RESULTS_PROTOCOL`: locally `ws` at the moment, but can be updated if needed. This determines whether the FastAPI server will try to promote the WebSocket endpoint.

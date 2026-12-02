@@ -125,6 +125,12 @@ fi
 
 
 
+# === Fix ownership left by pre-v1.0 root redeploys, so the service user can pull below ===
+if [ -d "/home/$SERVICE_USER/deployed" ]; then
+    echo "🔧 Making sure /home/$SERVICE_USER/deployed is owned by $SERVICE_USER..."
+    sudo chown -R "$SERVICE_USER:$SERVICE_USER" "/home/$SERVICE_USER/deployed"
+fi
+
 # === Main setup as service user ===
 echo "👤 Switching to '$SERVICE_USER' for application setup..."
 
@@ -154,6 +160,12 @@ if [ ! -d "\$DEPLOYED_DIR/server/.git" ]; then
     echo "⚙️  Configuring Git to avoid rebase on pull..."
     git -C "\$DEPLOYED_DIR/server" config pull.rebase false
 else
+    # shared/admin_list.py was removed in v1.0 (teachers come from TEACHER_LIST, written to .env below).
+    # Pre-v1.0 checkouts usually have local edits to it, which would block the pull that deletes it.
+    if git -C "\$DEPLOYED_DIR/server" ls-files --error-unmatch shared/admin_list.py >/dev/null 2>&1; then
+        echo "👩‍🏫 Resetting shared/admin_list.py (teachers now come from TEACHER_LIST)..."
+        git -C "\$DEPLOYED_DIR/server" checkout -- shared/admin_list.py
+    fi
     echo "✅ Repository already exists. Pulling latest changes..."
     git -C "\$DEPLOYED_DIR/server" pull
 fi

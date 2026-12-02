@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import os
 from typing import List
@@ -23,8 +24,15 @@ from shared.ai.prompts import student_helper
 from shared.db import database
 from shared.books_repository import BooksRepository
 from shared.server_settings import server_settings
+from shared.teachers import load_teachers
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await load_teachers(database.get_database())  # per worker; teacher changes apply after a restart
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 app.openapi_tags = [
     {"name": "Teacher", "description": "Administrative routes"},

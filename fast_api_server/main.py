@@ -24,11 +24,19 @@ from shared.ai.prompts import student_helper
 from shared.db import database
 from shared.books_repository import BooksRepository
 from shared.server_settings import server_settings
+from shared.logging import logger
 from shared.teachers import load_teachers
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await load_teachers(database.get_database())  # per worker; teacher changes apply after a restart
+    db = database.get_database()
+    await load_teachers(db)  # per worker; teacher changes apply after a restart
+    try:
+        await db.refresh_user_name_cache()  # per worker, so names resolve without a manual refresh
+        logger.info(f'loaded {db.get_user_name_cache_size()} user names into the local cache')
+    except Exception as e:
+        # not fatal: the cache also refreshes itself when a results lookup finds a missing name
+        logger.error(f'could not load user names at startup: {e}')
     yield
 
 

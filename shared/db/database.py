@@ -24,6 +24,11 @@ class Database(ABC):
         pass
 
     @abstractmethod
+    async def get_stored_user_name_count(self) -> int:
+        """Number of user name mappings in the db (not the local cache)."""
+        pass
+
+    @abstractmethod
     async def save_result(self, book: str, user: str, challenge_id: str, outcome: bool, code: str):
         pass
 

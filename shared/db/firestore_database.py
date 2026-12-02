@@ -117,21 +117,25 @@ class FirestoreDatabase(Database):
         return cache_line[1]
     
     async def meet_user(self, user: str, name: str):
-        super().meet_user(user, name)
+        await super().meet_user(user, name)
         user_standardised = self._standardise_username(user)
         document_ref = self.__firestore.collection('users').document('all')
         await document_ref.set({user_standardised: name}, merge=True)
-    
+
     async def delete_user_names(self):
         doc = self.__firestore.collection('users').document('all')
         await doc.delete()
-        super().delete_user_names()
-        
+        await super().delete_user_names()
+
 
     async def refresh_user_name_cache(self):
-        self._user_cache = {}
+        # fetch first, then swap: never expose an empty cache to concurrent requests while reading
         doc = await self.__firestore.collection('users').document('all').get()
         self._user_cache = doc._data if doc._data else {}
+
+    async def get_stored_user_name_count(self) -> int:
+        doc = await self.__firestore.collection('users').document('all').get()
+        return len(doc._data) if doc._data else 0
 
     async def get_classes(self, is_active: Optional[bool] = None) -> List[ClassModel]:
         classes = []

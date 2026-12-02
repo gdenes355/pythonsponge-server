@@ -12,9 +12,9 @@ from datetime import datetime, timezone
 from typing import List, Literal, Optional, Union
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from shared.ai.client_factory import get_llm_client
 from shared.ai.clients.llm_client import LlmPriceTier
@@ -137,31 +137,57 @@ async def patch_result_with_comment(student: str, book: str, challenge: str, bod
 ## --------
 ## name cache
 ## --------
-@admin_router.get('/cache/name', tags=['Name cache'], summary='Retrieve local cache info', openapi_extra=since(0.1))
-async def get_name_cache_size(teacher_user=Depends(get_teacher_user)):
-    """Retrieve the size of the local student name cache"""
-    return {
-        'res': 'succ',
-        'data': {'cache-size': db.get_user_name_cache_size()},
-    }
+_LOCAL_CACHE_NOTE = (
+    'The cache is local to the server process that handles the request. The API runs several worker processes, '
+    'each with its own cache, so counts can differ between requests, and Firestore may hold more names than a '
+    'given cache. Use `include_db=true` on `GET /cache/name` for the number stored in Firestore.'
+)
 
-@admin_router.post('/cache/name', tags=['Name cache'], summary='Invalidate local cache', openapi_extra=since(0.1))
-async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
-    """Invalidate the local cache and refetch from remote db"""
+
+class NameCacheData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    cache_size: int = Field(alias='cache-size', description='Names in the local cache of the server process '
+                                                            'that handled this request.')
+    db_size: Optional[int] = Field(None, alias='db-size', description='Names stored in Firestore. Only included '
+                                                                      'with `include_db=true` (server v1.0+).')
+
+
+class NameCacheResponse(BaseModel):
+    res: Literal['succ'] = 'succ'
+    data: NameCacheData
+
+
+@admin_router.get('/cache/name', tags=['Name cache'], summary='Retrieve local cache info', response_model=NameCacheResponse,
+                  response_model_exclude_none=True, openapi_extra=since(0.1), description=(
+                      'Retrieve the number of user (student and teacher) names in the local name cache.\n\n' + _LOCAL_CACHE_NOTE))
+async def get_name_cache_size(
+        include_db: bool = Query(False, description='Also count the names stored in Firestore (one extra read). '
+                                                    'Server v1.0+.'),
+        teacher_user=Depends(get_teacher_user)) -> NameCacheResponse:
+    data = NameCacheData(cache_size=db.get_user_name_cache_size())
+    if include_db:
+        data.db_size = await db.get_stored_user_name_count()
+    return NameCacheResponse(data=data)
+
+
+@admin_router.post('/cache/name', tags=['Name cache'], summary='Refresh local cache', response_model=NameCacheResponse,
+                   response_model_exclude_none=True, openapi_extra=since(0.1), description=(
+                       'Reload the local name cache from Firestore. Only refreshes the server process that handles '
+                       'the request; every process also loads the cache when it starts.\n\n' + _LOCAL_CACHE_NOTE))
+async def refresh_cached_names(teacher_user=Depends(get_teacher_user)) -> NameCacheResponse:
     await db.refresh_user_name_cache()
-    return {
-        'res': 'succ',
-        'data': {'cache-size': db.get_user_name_cache_size()},
-    }
+    return NameCacheResponse(data=NameCacheData(cache_size=db.get_user_name_cache_size()))
 
-@admin_router.delete('/cache/name', tags=['Name cache'], summary='Invalidate local cache', openapi_extra=since(0.1))
-async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
-    """Invalidate the local cache and refetch from remote db"""
+
+@admin_router.delete('/cache/name', tags=['Name cache'], summary='Delete all names', response_model=NameCacheResponse,
+                     response_model_exclude_none=True, openapi_extra=since(0.1), description=(
+                         'Delete all user names from Firestore and clear the local cache. Other server processes keep '
+                         'their cached names until they restart.\n\n' + _LOCAL_CACHE_NOTE))
+async def delete_cached_names(teacher_user=Depends(get_teacher_user)) -> NameCacheResponse:
     await db.delete_user_names()
-    return {
-        'res': 'succ',
-        'data': {'cache-size': db.get_user_name_cache_size()},
-    }
+    return NameCacheResponse(data=NameCacheData(cache_size=db.get_user_name_cache_size()))
+
 
 @admin_router.get('/classes/{class_name}/results/export', tags=['Results management'], summary='Export grade book', openapi_extra=since(0.1))
 async def export_results(class_name: str, teacher_user=Depends(get_teacher_user)):

@@ -185,6 +185,14 @@ echo "🧪 Running finalise_env.py interactively..."
 sudo -i -u "$SERVICE_USER" bash -c "source /home/$SERVICE_USER/deployed/server/.venv/bin/activate && \
     python3 /home/$SERVICE_USER/deployed/server/tools/finalise_env.py '$SERVER_NAME' '/home/$SERVICE_USER/deployed' '$AUTH_PROVIDER' '$TEACHER_LIST'"
 
+# === Install root-owned management tools (the `pythonsponge` command, nginx templates) ===
+# fetched from GitHub, not run from the deployed repo, which is writable by the service user
+echo "🛠️  Installing pythonsponge management command..."
+TOOLS_SCRIPT=$(mktemp)
+curl -fsSL https://raw.githubusercontent.com/gdenes355/pythonsponge-server/main/tools/pythonsponge.sh -o "$TOOLS_SCRIPT"
+bash "$TOOLS_SCRIPT" update-tools
+rm -f "$TOOLS_SCRIPT"
+
 echo "📝 Ensuring certificates via let's encrypt and certbot"
 sudo certbot --nginx -d $SERVER_NAME
 sudo systemctl status certbot.timer
@@ -193,7 +201,7 @@ sudo systemctl status certbot.timer
 # === Restart Nginx ===
 echo "🌐 Restarting Nginx with new configs..."
 sudo systemctl enable nginx
-sudo /home/$SERVICE_USER/deployed/server/tools/restart-nginx.sh
+sudo /usr/local/lib/pythonsponge/restart-nginx.sh
 echo -n "✅ Nginx status: "
 systemctl is-active nginx
 
@@ -226,26 +234,5 @@ else
 fi
 
 systemctl daemon-reload
-
-# === Create symbolic link for management tool ===
-echo "🛠️  Creating pythonsponge management command..."
-
-LINK_NAME="/usr/local/bin/pythonsponge"
-TARGET_SCRIPT="/home/$SERVICE_USER/deployed/server/tools/pythonsponge.sh"
-
-if [ -L "$LINK_NAME" ]; then
-    if [ "$(readlink "$LINK_NAME")" = "$TARGET_SCRIPT" ]; then
-        echo "🔗 Symbolic link '$LINK_NAME' already exists and is correct. Skipping."
-    else
-        echo "♻️ Updating existing symbolic link '$LINK_NAME'..."
-        sudo ln -sf "$TARGET_SCRIPT" "$LINK_NAME"
-    fi
-elif [ -e "$LINK_NAME" ]; then
-    echo "❌ File '$LINK_NAME' exists and is not a symbolic link. Not overwriting."
-else
-    echo "🔗 Creating symbolic link '$LINK_NAME' -> '$TARGET_SCRIPT'"
-    sudo ln -s "$TARGET_SCRIPT" "$LINK_NAME"
-fi
-
 
 echo "🎉 PythonSponge server setup complete!"

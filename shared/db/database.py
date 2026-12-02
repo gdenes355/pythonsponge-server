@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Dict, List, Optional
 
-from shared.models import ClassModel, DbTeacher
+from shared.models import ClassModel, DbTeacher, MarkingVersion
 
 class DatabaseType(StrEnum):
     FIRESTORE = 'firestore'
@@ -80,7 +80,20 @@ class Database(ABC):
         pass
 
     @abstractmethod
-    async def add_result_comment(self, user: str, book: str, challenge: str, comment: str):
+    async def mark_result(self, user: str, book: str, challenge: str, comment: str, marks: int, marked_by: str,
+                          code: Optional[str] = None, code_date: Optional[datetime] = None) -> MarkingVersion:
+        """Save a teacher's marking.
+
+        Writes comment, marks, marked-by and marked-date into the challenge's results, and appends a copy
+        (including the marked code) to the student's marking audit log for the challenge, which keeps the
+        first marking plus the most recent ones. If `code` or `code_date` is not given, they are taken from
+        the latest submission in the results. Returns the logged version.
+        """
+        pass
+
+    @abstractmethod
+    async def get_markings(self, user: str, challenge: str) -> List[MarkingVersion]:
+        """The marking audit log of a student for a challenge, oldest first."""
         pass
 
     @abstractmethod

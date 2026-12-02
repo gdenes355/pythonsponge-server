@@ -1,6 +1,6 @@
 import asyncio
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from random import choices
 from typing import Optional, List
 
@@ -10,7 +10,8 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from shared.db.database import Database
-from shared.models import ClassModel, DbTeacher
+from shared.models import (MARKED_CODE_MAX_LENGTH, MARKING_LOG_FIRST_KEPT, MARKING_LOG_LATEST_KEPT, ClassModel,
+                           DbTeacher, MarkingVersion)
 
 # Firestore 'in' / 'not-in' queries support at most 30 comparison values.
 _FIRESTORE_IN_LIMIT = 30
@@ -71,18 +72,60 @@ class FirestoreDatabase(Database):
             d['name'] = name if name else d['user']
         return data
     
-    async def add_result_comment(self, user: str, book: str, challenge: str, comment: str):
+    async def mark_result(self, user: str, book: str, challenge: str, comment: str, marks: int, marked_by: str,
+                          code: Optional[str] = None, code_date: Optional[datetime] = None) -> MarkingVersion:
         user_standardised = self._standardise_username(user)
-        book_id = self._get_result_doc_id(book, user_standardised)
-        document_ref = self.__firestore.collection('results').document(book_id)
-        update = {
-            'comment': comment,
-        }
-        await document_ref.set({
-            'book': book,
-            'user': user_standardised,
-            challenge: update,
-        }, merge=True)
+        results_ref = self.__firestore.collection('results').document(self._get_result_doc_id(book, user_standardised))
+        markings_ref = self.__firestore.collection('markings').document(self._get_marking_doc_id(user_standardised, challenge))
+        # one timestamp for both writes (server timestamps are not allowed inside arrays)
+        marked_date = datetime.now(timezone.utc)
+
+        @async_transactional
+        async def tx_fn(tx):
+            # reads first (Firestore transactions require all reads before writes)
+            markings = (await markings_ref.get(transaction=tx)).to_dict() or {}
+            version_code, version_code_date = code, code_date
+            if version_code is None or version_code_date is None:
+                # fall back to the submission stored in the results (one extra read)
+                results = (await results_ref.get(transaction=tx)).to_dict() or {}
+                version_code, version_code_date = _pick_marked_submission(results.get(challenge, {}), code, code_date)
+
+            version = MarkingVersion(
+                marks=marks, comment=comment,
+                code=version_code[:MARKED_CODE_MAX_LENGTH] if version_code is not None else None,
+                code_date=version_code_date, marked_date=marked_date, marked_by=marked_by.lower(),
+            )
+            versions = markings.get('versions', []) + [{
+                'marks': version.marks, 'comment': version.comment, 'code': version.code,
+                'code-date': version.code_date, 'marked-date': version.marked_date, 'marked-by': version.marked_by,
+            }]
+            tx.set(markings_ref, {
+                'user': user_standardised,
+                'challenge': challenge,
+                'versions': _trim_marking_log(versions),
+            })
+            tx.set(results_ref, {
+                'book': book,
+                'user': user_standardised,
+                challenge: {
+                    'comment': comment,
+                    'marks': marks,
+                    'marked-by': version.marked_by,
+                    'marked-date': marked_date,
+                },
+            }, merge=True)
+            return version
+
+        return await tx_fn(self.__firestore.transaction())
+
+    async def get_markings(self, user: str, challenge: str) -> List[MarkingVersion]:
+        doc_id = self._get_marking_doc_id(self._standardise_username(user), challenge)
+        data = (await self.__firestore.collection('markings').document(doc_id).get()).to_dict() or {}
+        return [
+            MarkingVersion(marks=v.get('marks', 1), comment=v.get('comment', ''), code=v.get('code'),
+                           code_date=v.get('code-date'), marked_date=v['marked-date'], marked_by=v.get('marked-by', ''))
+            for v in data.get('versions', [])
+        ]
 
     async def record_ai_help_with_challenge(self, user: str, book: str, challenge: str):
         user_standardised = self._standardise_username(user)
@@ -271,3 +314,32 @@ class FirestoreDatabase(Database):
         
     def _get_result_doc_id(self, book, user):
         return urllib.parse.quote_plus(f'{book}&{user.lower()}')
+
+    def _get_marking_doc_id(self, user, challenge):
+        # no book in the id: a moved/renamed book keeps its marking history
+        return urllib.parse.quote_plus(f'{user.lower()}&{challenge}')
+
+
+def _pick_marked_submission(entry: dict, code: Optional[str], code_date: Optional[datetime]):
+    """Fill in whichever of code / code_date the client did not send, from a challenge's results entry.
+
+    Without code: the latest submission (correct or wrong, whichever is newer).
+    Without code_date: the date of the stored submission with the same code, else of the latest submission.
+    """
+    submissions = [(entry.get(f'{kind}-code'), entry.get(f'{kind}-date')) for kind in ('correct', 'wrong')]
+    submissions = [(c, d) for c, d in submissions if c is not None]
+    latest = max(submissions, key=lambda s: s[1] or datetime.min.replace(tzinfo=timezone.utc), default=(None, None))
+    if code is None:
+        code = latest[0]
+        if code_date is None:
+            code_date = latest[1]
+    if code_date is None:
+        code_date = next((d for c, d in submissions if c == code), latest[1])
+    return code, code_date
+
+
+def _trim_marking_log(versions: list) -> list:
+    """Keep the first marking(s) plus the most recent ones."""
+    if len(versions) <= MARKING_LOG_FIRST_KEPT + MARKING_LOG_LATEST_KEPT:
+        return versions
+    return versions[:MARKING_LOG_FIRST_KEPT] + versions[-MARKING_LOG_LATEST_KEPT:]

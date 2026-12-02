@@ -35,6 +35,20 @@ class DbTeacher(BaseModel):
     added_by: Optional[str] = None
     added_at: Optional[datetime] = None
 
+MARKED_CODE_MAX_LENGTH = 20_000
+MARKING_LOG_FIRST_KEPT = 1   # the first marking is always kept...
+MARKING_LOG_LATEST_KEPT = 4  # ...plus this many of the most recent ones
+
+
+class MarkingVersion(BaseModel):
+    """One entry in a student's marking audit log for a challenge."""
+    marks: int
+    comment: str
+    code: Optional[str] = None  # None if the student had not submitted anything when marked
+    code_date: Optional[datetime] = None
+    marked_date: datetime
+    marked_by: str
+
 class AuthProvider(StrEnum):
     MSAL = "MSAL"
     GOOGLE = "GOOGLE"

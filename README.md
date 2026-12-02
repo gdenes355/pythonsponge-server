@@ -117,6 +117,19 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
+## Upgrading from v0.9 to v1.0
+
+From v1.0, redeploys (including from the teacher UI) run as the `pythonsponge` user, and root-run tools live in a root-owned copy installed by `pythonsponge update-tools`. v0.9 redeployed as root, leaving root-owned files in `/home/pythonsponge/deployed`, which block v1.0 redeploys.
+
+Run the redeploy twice:
+
+```bash
+pythonsponge redeploy   # v0.9 tools pull v1.0; Ctrl+C once it is following the log
+pythonsponge redeploy   # v1.0 tools: installs tools, fixes ownership, redeploys
+```
+
+The UI redeploy only works after this. If a UI redeploy later fails with `Permission denied`, run `pythonsponge update-tools`.
+
 ## Database
 The repo is structured such that you could plug in a variety of db solutions. The current public implementation supports **Google Firestore / Firebase**.
 

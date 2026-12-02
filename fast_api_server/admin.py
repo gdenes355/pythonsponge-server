@@ -529,30 +529,58 @@ async def remove_teacher(email: str, teacher_user=Depends(get_teacher_user)) -> 
 
 
 
-@admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202, openapi_extra=since(1.0))
-async def redeploy_server(teacher_user=Depends(get_teacher_user)):
+class RedeployServerResponse(BaseModel):
+    res: Literal['started'] = Field('started', description='The redeploy is running in the background.')
+    log: str = Field(description='Path of the redeploy log on the server.',
+                     examples=['/home/pythonsponge/deployed/redeploy-server.log'])
+
+
+class RedeployFrontendResponse(BaseModel):
+    res: Literal['succ'] = Field('succ', description='The new frontend is live.')
+    output: str = Field(description='The last 2000 characters of the redeploy script output.')
+
+
+class RedeployFailure(BaseModel):
+    error: str = Field(examples=['frontend redeploy failed'])
+    output: str = Field(description='The last 2000 characters of the redeploy script output.')
+
+
+class RedeployFailedResponse(BaseModel):
+    detail: RedeployFailure
+
+
+@admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202,
+                   response_model=RedeployServerResponse, responses=_NOT_DEPLOYED, openapi_extra=since(1.0))
+async def redeploy_server(teacher_user=Depends(get_teacher_user)) -> RedeployServerResponse:
     """Pull the latest server code, install requirements and restart both servers.
 
     Returns immediately: the redeploy runs in the background and the API restarts at the end,
     so expect a short outage. Poll the server version (e.g. by logging in again) to confirm it is back.
+    If it never restarts, the redeploy failed: see the log on the server.
     """
     try:
         log_path = MaintenanceService().redeploy_server()
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
-    return {'res': 'started', 'log': str(log_path)}
+    return RedeployServerResponse(log=str(log_path))
 
 
-@admin_router.post('/redeploy-frontend', tags=['Server tools'], summary='Redeploy the frontend', openapi_extra=since(1.0))
-async def redeploy_frontend(teacher_user=Depends(get_teacher_user)):
+@admin_router.post('/redeploy-frontend', tags=['Server tools'], summary='Redeploy the frontend',
+                   response_model=RedeployFrontendResponse,
+                   responses={500: {'model': RedeployFailedResponse, 'description': 'The redeploy script failed '
+                                                                                    'or timed out; the old frontend stays live'},
+                              **_NOT_DEPLOYED},
+                   openapi_extra=since(1.0))
+async def redeploy_frontend(teacher_user=Depends(get_teacher_user)) -> RedeployFrontendResponse:
     """Download the latest python-frontend GitHub release and swap it in. Reload the page afterwards."""
     try:
         ok, output = await asyncio.to_thread(MaintenanceService().redeploy_frontend)
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
     if not ok:
-        raise HTTPException(status_code=500, detail={'error': 'frontend redeploy failed', 'output': output})
-    return {'res': 'succ', 'output': output}
+        failure = RedeployFailure(error='frontend redeploy failed', output=output)
+        raise HTTPException(status_code=500, detail=failure.model_dump())
+    return RedeployFrontendResponse(output=output)
 
 ## ----------------
 ## AI helpers

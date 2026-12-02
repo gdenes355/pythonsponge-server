@@ -25,7 +25,7 @@ from shared.server_settings import server_settings
 from fast_api_server.auth import get_current_user, is_admin
 from fast_api_server.utils.excel_export_utils import write_results_to_xlsx
 from shared.maintenance import MaintenanceService
-from shared.teachers import TeacherSource, get_teachers_with_sources, normalise_email
+from shared.teachers import TeacherRecord, TeacherSource, get_teachers_with_sources, normalise_email
 
 admin_router = APIRouter(
     prefix='/admin'
@@ -460,6 +460,11 @@ class TeacherInfo(BaseModel):
                     '(added through this API). Empty if just removed but still active until the next restart.')
     active: bool = Field(description='Whether the running server already treats them as a teacher. '
                                      'Differs from `sources` until the servers are restarted (see `/restart-all`).')
+    added_by: Optional[str] = Field(None, description='Teacher who added them through this API. '
+                                                      'Null unless `sources` contains `db`.',
+                                    examples=['john.smith@school.com'])
+    added_at: Optional[datetime] = Field(None, description='When they were added through this API. '
+                                                           'Null unless `sources` contains `db`.')
 
 
 class TeacherListResponse(BaseModel):
@@ -483,11 +488,13 @@ async def list_teachers(teacher_user=Depends(get_teacher_user)) -> TeacherListRe
     """List all teachers with every source they come from, and whether they are active on the running server."""
     teachers = await get_teachers_with_sources(db)
     active = set(server_settings.admin_accounts)
+    teacher_infos = []
+    for email in sorted(set(teachers) | active):
+        record = teachers.get(email, TeacherRecord())  # missing: removed, but active until the next restart
+        teacher_infos.append(TeacherInfo(email=email, sources=record.sources, active=email in active,
+                                         added_by=record.added_by, added_at=record.added_at))
     return TeacherListResponse(
-        teachers=[
-            TeacherInfo(email=email, sources=teachers.get(email, []), active=email in active)
-            for email in sorted(set(teachers) | active)
-        ],
+        teachers=teacher_infos,
         restart_required=set(teachers) != active,
     )
 
@@ -517,7 +524,7 @@ async def remove_teacher(email: str, teacher_user=Depends(get_teacher_user)) -> 
     """
     email = normalise_email(email)
     teachers = await get_teachers_with_sources(db)
-    sources = teachers.get(email)
+    sources = teachers[email].sources if email in teachers else []
     if not sources:
         raise HTTPException(status_code=404, detail='not a teacher')
     if TeacherSource.DB not in sources:

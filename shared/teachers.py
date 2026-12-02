@@ -11,8 +11,10 @@ only take effect after the API and ws servers are restarted.
 
 import os
 import re
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from shared.db.database import Database
 from shared.logging import logger
@@ -28,22 +30,32 @@ def normalise_email(email: str) -> str:
     return email.strip().lower()
 
 
-def get_static_teachers() -> Dict[str, List[TeacherSource]]:
+@dataclass
+class TeacherRecord:
+    sources: List[TeacherSource] = field(default_factory=list)
+    added_by: Optional[str] = None  # db teachers only
+    added_at: Optional[datetime] = None  # db teachers only
+
+
+def get_static_teachers() -> Dict[str, TeacherRecord]:
     """Teachers from .env (no db access)."""
     env_list = os.getenv('TEACHER_LIST', '').strip().strip('"\'')
-    teachers: Dict[str, List[TeacherSource]] = {}
+    teachers: Dict[str, TeacherRecord] = {}
     for email in re.split(r'[;,\s]+', env_list):
         email = normalise_email(email)
         if email:
-            teachers[email] = [TeacherSource.ENV]
+            teachers[email] = TeacherRecord(sources=[TeacherSource.ENV])
     return teachers
 
 
-async def get_teachers_with_sources(db: Database) -> Dict[str, List[TeacherSource]]:
+async def get_teachers_with_sources(db: Database) -> Dict[str, TeacherRecord]:
     """All teachers, each with every source it appears in. Reads the db, so always current."""
     teachers = get_static_teachers()
-    for email in await db.get_teachers():
-        teachers.setdefault(normalise_email(email), []).append(TeacherSource.DB)
+    for db_teacher in await db.get_teachers():
+        record = teachers.setdefault(normalise_email(db_teacher.email), TeacherRecord())
+        record.sources.append(TeacherSource.DB)
+        record.added_by = db_teacher.added_by
+        record.added_at = db_teacher.added_at
     return teachers
 
 

@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, List, Optional
 
@@ -27,6 +28,12 @@ class ClassModel(BaseModel):
     join_code: Optional[str] = None
     disabled_books: Optional[List[str]] = None
     students: List[str]
+
+class DbTeacher(BaseModel):
+    """A teacher added through the admin API (stored in the server db)."""
+    email: str
+    added_by: Optional[str] = None
+    added_at: Optional[datetime] = None
 
 class AuthProvider(StrEnum):
     MSAL = "MSAL"

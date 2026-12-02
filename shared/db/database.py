@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Dict, List, Optional
 
-from shared.models import ClassModel
+from shared.models import ClassModel, DbTeacher
 
 class DatabaseType(StrEnum):
     FIRESTORE = 'firestore'
@@ -83,12 +83,13 @@ class Database(ABC):
         pass
 
     @abstractmethod
-    async def get_teachers(self) -> List[str]:
-        """Emails of teachers added through the API (lower case)."""
+    async def get_teachers(self) -> List[DbTeacher]:
+        """Teachers added through the API (emails lower case)."""
         pass
 
     @abstractmethod
     async def add_teacher(self, email: str, added_by: str):
+        """Adding an existing teacher is a no-op (keeps the original added_by/added_at)."""
         pass
 
     @abstractmethod

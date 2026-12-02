@@ -126,12 +126,61 @@ async def get_class_results_for_book(class_name: str, book: str, teacher_user=De
     }
 
 class PatchResultDto(BaseModel):
-    comment: str = ""
-@admin_router.post('/students/{student}/books/{book:path}/results/{challenge:path}/comment', tags=['Results management'], summary='Amend results', openapi_extra=since(0.1))
-async def patch_result_with_comment(student: str, book: str, challenge: str, body: PatchResultDto, teacher_user=Depends(get_teacher_user)):
-    """Add a comment to a student's results as feedback"""
-    await db.add_result_comment(user=student, book=book, challenge=challenge, comment=body.comment)
-    return {'res': 'succ'}
+    comment: str = Field("", description='Feedback for the student.')
+    marks: int = Field(1, ge=0, description='Marks awarded. Defaults to 1. Server v1.0+.')
+    code: Optional[str] = Field(None, description='The code the teacher marked, as shown to them. Stored in the '
+                                                  'marking audit log (first 20,000 characters). If omitted, the '
+                                                  "student's latest submission is used. Server v1.0+.")
+    code_date: Optional[datetime] = Field(None, description='When `code` was submitted. If omitted, taken from the '
+                                                            'matching stored submission. Server v1.0+.')
+
+
+class MarkingVersionInfo(BaseModel):
+    marks: int
+    comment: str
+    code: Optional[str] = Field(description='The marked code. Null if the student had not submitted anything.')
+    code_date: Optional[datetime] = Field(description='When the marked code was submitted.')
+    marked_date: datetime
+    marked_by: str
+
+
+class MarkResultResponse(BaseModel):
+    res: Literal['succ'] = 'succ'
+    marking: Optional[MarkingVersionInfo] = Field(None, description='The version added to the marking audit log. '
+                                                                    'Server v1.0+.')
+
+
+class MarkingLogResponse(BaseModel):
+    versions: List[MarkingVersionInfo] = Field(
+        description='Oldest first. Keeps the first marking plus the 4 most recent ones.')
+
+
+@admin_router.post('/students/{student}/books/{book:path}/results/{challenge:path}/comment', tags=['Results management'],
+                   summary='Mark a result', response_model=MarkResultResponse, openapi_extra=since(0.1))
+async def patch_result_with_comment(student: str, book: str, challenge: str, body: PatchResultDto,
+                                    teacher_user=Depends(get_teacher_user)) -> MarkResultResponse:
+    """Mark a student's result: save the feedback comment and marks.
+
+    The challenge's results get `comment`, `marks`, `marked-by` and `marked-date` (visible to the student).
+    A copy of the marking, including the marked code, is added to the student's marking audit log for the
+    challenge (see `GET /students/{student}/challenges/{challenge}/markings`), so the marked version is kept
+    even if the student resubmits. Costs one read (two if `code`/`code_date` are omitted).
+    """
+    version = await db.mark_result(user=student, book=book, challenge=challenge, comment=body.comment,
+                                   marks=body.marks, marked_by=teacher_user, code=body.code, code_date=body.code_date)
+    return MarkResultResponse(marking=MarkingVersionInfo(**version.model_dump()))
+
+
+@admin_router.get('/students/{student}/challenges/{challenge}/markings', tags=['Results management'],
+                  summary='Marking audit log', response_model=MarkingLogResponse, openapi_extra=since(1.0))
+async def get_marking_log(student: str, challenge: str, teacher_user=Depends(get_teacher_user)) -> MarkingLogResponse:
+    """The marked versions of a student's code for a challenge, with the comment and marks of each marking.
+
+    Use this when there is doubt about what was marked; results views don't load it. Independent of the book,
+    so it survives a book being moved. One read.
+    """
+    versions = await db.get_markings(user=student, challenge=challenge)
+    return MarkingLogResponse(versions=[MarkingVersionInfo(**v.model_dump()) for v in versions])
 
     
 ## --------

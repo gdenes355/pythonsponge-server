@@ -15,7 +15,7 @@ from fast_api_server.auth import (
     register_auth_exception_handlers,
     is_admin
 )
-from fast_api_server.utils.open_api_utils import customise_open_api
+from fast_api_server.utils.open_api_utils import customise_open_api, since
 
 from shared.ai.client_factory import get_llm_client
 from shared.ai.clients.llm_client import LlmPriceTier
@@ -49,7 +49,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get("/books/{path:path}")
+@app.get("/books/{path:path}", openapi_extra=since(0.1))
 async def get_book_file(path: str, user=Depends(get_current_user)):
     """Serve book contents"""
     if "book.json" in path and not is_admin(user):
@@ -74,7 +74,7 @@ async def get_book_file(path: str, user=Depends(get_current_user)):
             }
         )
     
-@api_router.get('/results/', tags=["Student endpoints"], summary="Retrieve student progress")
+@api_router.get('/results/', tags=["Student endpoints"], summary="Retrieve student progress", openapi_extra=since(0.1))
 async def get_student_results(book: str, user=Depends(get_current_user)):
     """Retrieve all test passes/fails for the student for a given book"""
     return {
@@ -88,7 +88,7 @@ class StudentResultUpdate(BaseModel):
    outcome: bool = False
    is_long: bool = False
    code: str = ''
-@api_router.post('/results/', tags=["Student endpoints"], summary="Save student progress")
+@api_router.post('/results/', tags=["Student endpoints"], summary="Save student progress", openapi_extra=since(0.1))
 async def post_result(body: StudentResultUpdate, user=Depends(get_current_user)):
     """Save student progress to the database."""
     await db.save_result(
@@ -101,7 +101,7 @@ async def post_result(body: StudentResultUpdate, user=Depends(get_current_user))
     return {'res': 'ok'}
 
 
-@api_router.get('/student-dashboard', tags=["Student endpoints"], summary="Student entrypoint (list books)")
+@api_router.get('/student-dashboard', tags=["Student endpoints"], summary="Student entrypoint (list books)", openapi_extra=since(0.1))
 async def get_student_fashboard(user=Depends(get_current_user)):
     """Retrieve the list of books available to the student"""
     books = await db.get_student_books(user)
@@ -120,7 +120,7 @@ class GetAiHintDto(BaseModel):
     md: str
     consoleText: str
     code: str
-@api_router.post('/ai/hints', tags=["Student endpoints"], summary="Get AI hint")
+@api_router.post('/ai/hints', tags=["Student endpoints"], summary="Get AI hint", openapi_extra=since(0.9))
 async def get_ai_hint(body: GetAiHintDto, user=Depends(get_current_user), roles: List[str] = Depends(get_current_user_roles)):
     if not 'ai-enabled' in roles:
         raise HTTPException(status_code=403, detail="You do not have access to AI help")

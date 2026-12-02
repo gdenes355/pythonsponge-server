@@ -124,7 +124,8 @@ async def handle_ws_connection(websocket):
         logger.error(f'terminated results connection with exception {e}')
     finally:
         if user:
-            if user in teacher_listeners:
+            # only unregister if this socket is still the active listener (a newer tab may have replaced it)
+            if user in teacher_listeners and teacher_listeners[user][1] == websocket:
                 del teacher_listeners[user]
         print('terminating connection')
 

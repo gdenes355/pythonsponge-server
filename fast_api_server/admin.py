@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 import zipfile
@@ -18,6 +19,7 @@ from shared.ai.client_factory import get_llm_client
 from shared.ai.clients.llm_client import LlmPriceTier
 from shared.ai.prompts import teacher_solution_recommender, teacher_test_recommender
 from shared.db import database
+from fast_api_server.utils.open_api_utils import since
 from shared.server_settings import server_settings
 from fast_api_server.auth import get_current_user, is_admin
 from fast_api_server.utils.excel_export_utils import write_results_to_xlsx
@@ -37,7 +39,7 @@ def get_teacher_user(user=Depends(get_current_user)):
         raise HTTPException(status_code=403, detail='you need to be an admin')
     return user
 
-@admin_router.get('/token-test/', tags=['Misc'], summary='Test token')
+@admin_router.get('/token-test/', tags=['Misc'], summary='Test token', openapi_extra=since(0.1))
 async def test_role(teacher_user=Depends(get_teacher_user)):
     """Test if the token is a valid admin token"""
     return {
@@ -48,7 +50,7 @@ async def test_role(teacher_user=Depends(get_teacher_user)):
 ## --------
 ## classes
 ## --------
-@admin_router.get('/classes', tags=['Class management'], summary='Retrieve all classes')
+@admin_router.get('/classes', tags=['Class management'], summary='Retrieve all classes', openapi_extra=since(0.1))
 async def get_classes(active: Optional[bool] = None, teacher_user=Depends(get_teacher_user)):
     """Retrieve all classes and their students"""
     return {
@@ -60,7 +62,7 @@ class ClassCreationDto(BaseModel):
     class_name: str = Field(..., alias="class")
     class Config:
         validate_by_name = True
-@admin_router.post('/classes', tags=['Class management'], summary='Create class')
+@admin_router.post('/classes', tags=['Class management'], summary='Create class', openapi_extra=since(0.1))
 async def add_class(body: ClassCreationDto, teacher_user=Depends(get_teacher_user)):
     """Create a new class. New class defaults to being active with no students or books."""
     await db.add_class(body.class_name)
@@ -68,13 +70,13 @@ async def add_class(body: ClassCreationDto, teacher_user=Depends(get_teacher_use
 
 class ClassPatchDto(BaseModel):
     active: bool
-@admin_router.patch('/classes/{class_name}', tags=['Class management'], summary='Update class')
+@admin_router.patch('/classes/{class_name}', tags=['Class management'], summary='Update class', openapi_extra=since(0.1))
 async def patch_class(class_name: str, body: ClassPatchDto, teacher_user=Depends(get_teacher_user)):
     """Update a class's active status"""
     await db.patch_class_active(class_name=class_name, is_active=body.active)
     return {'res': 'succ'}
 
-@admin_router.delete('/classes/{class_name}', tags=['Class management'], summary='Delete class')
+@admin_router.delete('/classes/{class_name}', tags=['Class management'], summary='Delete class', openapi_extra=since(0.1))
 async def patch_class(class_name: str, teacher_user=Depends(get_teacher_user)):
     """Delete a class (but keep results and students)"""
     await db.delete_class(class_name=class_name)
@@ -83,14 +85,14 @@ async def patch_class(class_name: str, teacher_user=Depends(get_teacher_user)):
 # class-student mapping
 class AddStudentDto(BaseModel):
     user: Union[str, List[str]]
-@admin_router.post('/classes/{class_name}/students', tags=['Class management'], summary='Add student')
+@admin_router.post('/classes/{class_name}/students', tags=['Class management'], summary='Add student', openapi_extra=since(0.1))
 async def add_student_to_class(class_name: str, body: AddStudentDto, teacher_user=Depends(get_teacher_user)):
     """Add a student or multiple students to a class"""
     students = [body.user] if type(body.user) == str else body.user
     await db.add_students_to_class(class_name=class_name, students=students)
     return {'res': 'succ'}
 
-@admin_router.delete('/classes/{class_name}/students/{student}', tags=['Class management'], summary='Delete student')
+@admin_router.delete('/classes/{class_name}/students/{student}', tags=['Class management'], summary='Delete student', openapi_extra=since(0.1))
 async def remove_student_from_class(class_name: str, student: str, teacher_user=Depends(get_teacher_user)):
     """Remove a student from a class (keep results etc.)"""
     await db.delete_student_from_class(class_name=class_name, student=student)
@@ -100,14 +102,14 @@ async def remove_student_from_class(class_name: str, student: str, teacher_user=
 class AddBookDto(BaseModel):
     book: str
     enabled: bool = True
-@admin_router.post('/classes/{class_name}/books', tags=['Class management'], summary='Add book')
+@admin_router.post('/classes/{class_name}/books', tags=['Class management'], summary='Add book', openapi_extra=since(0.1))
 async def add_book_to_class(class_name: str, body: AddBookDto, teacher_user=Depends(get_teacher_user)):
     """Idempontent operation to update the association between class and book, and to set to either enabled or disabled"""
     await db.add_book_to_class(class_name=class_name, book=body.book, is_enabled=body.enabled)
     return {'res': 'succ'}
 
 # results
-@admin_router.get('/classes/{class_name}/books/{book:path}/results', tags=['Results management'], summary='Get results')
+@admin_router.get('/classes/{class_name}/books/{book:path}/results', tags=['Results management'], summary='Get results', openapi_extra=since(0.1))
 async def get_class_results_for_book(class_name: str, book: str, teacher_user=Depends(get_teacher_user)):
     """Retrieve all student progress for a book in a class"""
     klass = await db.get_class(class_name=class_name)
@@ -123,7 +125,7 @@ async def get_class_results_for_book(class_name: str, book: str, teacher_user=De
 
 class PatchResultDto(BaseModel):
     comment: str = ""
-@admin_router.post('/students/{student}/books/{book:path}/results/{challenge:path}/comment', tags=['Results management'], summary='Amend results')
+@admin_router.post('/students/{student}/books/{book:path}/results/{challenge:path}/comment', tags=['Results management'], summary='Amend results', openapi_extra=since(0.1))
 async def patch_result_with_comment(student: str, book: str, challenge: str, body: PatchResultDto, teacher_user=Depends(get_teacher_user)):
     """Add a comment to a student's results as feedback"""
     await db.add_result_comment(user=student, book=book, challenge=challenge, comment=body.comment)
@@ -133,7 +135,7 @@ async def patch_result_with_comment(student: str, book: str, challenge: str, bod
 ## --------
 ## name cache
 ## --------
-@admin_router.get('/cache/name', tags=['Name cache'], summary='Retrieve local cache info')
+@admin_router.get('/cache/name', tags=['Name cache'], summary='Retrieve local cache info', openapi_extra=since(0.1))
 async def get_name_cache_size(teacher_user=Depends(get_teacher_user)):
     """Retrieve the size of the local student name cache"""
     return {
@@ -141,7 +143,7 @@ async def get_name_cache_size(teacher_user=Depends(get_teacher_user)):
         'data': {'cache-size': db.get_user_name_cache_size()},
     }
 
-@admin_router.post('/cache/name', tags=['Name cache'], summary='Invalidate local cache')
+@admin_router.post('/cache/name', tags=['Name cache'], summary='Invalidate local cache', openapi_extra=since(0.1))
 async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
     """Invalidate the local cache and refetch from remote db"""
     await db.refresh_user_name_cache()
@@ -150,7 +152,7 @@ async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
         'data': {'cache-size': db.get_user_name_cache_size()},
     }
 
-@admin_router.delete('/cache/name', tags=['Name cache'], summary='Invalidate local cache')
+@admin_router.delete('/cache/name', tags=['Name cache'], summary='Invalidate local cache', openapi_extra=since(0.1))
 async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
     """Invalidate the local cache and refetch from remote db"""
     await db.delete_user_names()
@@ -159,7 +161,7 @@ async def refresh_cached_names(teacher_user=Depends(get_teacher_user)):
         'data': {'cache-size': db.get_user_name_cache_size()},
     }
 
-@admin_router.get('/classes/{class_name}/results/export', tags=['Results management'], summary='Export grade book')
+@admin_router.get('/classes/{class_name}/results/export', tags=['Results management'], summary='Export grade book', openapi_extra=since(0.1))
 async def export_results(class_name: str, teacher_user=Depends(get_teacher_user)):
     """Export test case progress for all students for all books in a class"""
     klass = await db.get_class(class_name=class_name)
@@ -264,7 +266,7 @@ def create_example_book(local_path: str):
         f.write('print("Hello, world!")')
 
 
-@admin_router.get('/books', tags=['Misc'], summary='Retrieve list of book URLs')
+@admin_router.get('/books', tags=['Misc'], summary='Retrieve list of book URLs', openapi_extra=since(0.1))
 async def get_books(teacher_user=Depends(get_teacher_user)):
     """Retrieve list of book URLs"""
     book_paths = ['/'.join(b.parts) for b in pathlib.Path('./books').rglob('book.json')]
@@ -273,7 +275,7 @@ async def get_books(teacher_user=Depends(get_teacher_user)):
         'data': book_paths,
     }
 
-@admin_router.get('/books/{path:path}/history', tags=['Misc'], summary='Retrieve book versions on the server')
+@admin_router.get('/books/{path:path}/history', tags=['Misc'], summary='Retrieve book versions on the server', openapi_extra=since(0.1))
 async def get_book_history(path: str, teacher_user=Depends(get_teacher_user)):
     """Retrieve book versions on the server"""
     local_path = _sanitise_book_path(path)
@@ -315,7 +317,7 @@ async def get_book_history(path: str, teacher_user=Depends(get_teacher_user)):
         'history': history,
     }
 
-@admin_router.post('/books/{path:path}/history/{version}/download', tags=['Misc'], summary='Download current book version as zip')
+@admin_router.post('/books/{path:path}/history/{version}/download', tags=['Misc'], summary='Download current book version as zip', openapi_extra=since(0.1))
 async def download_current_book_version(path: str, version: str, teacher_user=Depends(get_teacher_user)):
     local_path = _sanitise_book_path(path)
     folder_containing_book_json = pathlib.Path(os.path.dirname(local_path))
@@ -353,7 +355,7 @@ async def download_current_book_version(path: str, version: str, teacher_user=De
         },
     )
     
-@admin_router.post('/books/{path:path}/history/new', tags=['Misc'], summary='Create a new book version')
+@admin_router.post('/books/{path:path}/history/new', tags=['Misc'], summary='Create a new book version', openapi_extra=since(0.1))
 async def create_new_book_version(path: str, file: UploadFile, teacher_user=Depends(get_teacher_user)):
     _back_up_book(path)
     local_path = _sanitise_book_path(path)
@@ -362,7 +364,7 @@ async def create_new_book_version(path: str, file: UploadFile, teacher_user=Depe
     MaintenanceService().restart_ws_server()  #  this is crucial, so we wipe the cache
     return {'res': 'succ'}
 
-@admin_router.post('/books/{path:path}', tags=['Misc'], summary='Create a new book')
+@admin_router.post('/books/{path:path}', tags=['Misc'], summary='Create a new book', openapi_extra=since(0.1))
 async def create_new_book(path: str, teacher_user=Depends(get_teacher_user)):
     local_path = _sanitise_book_path(path, allow_new=True)
     if os.path.exists(local_path):
@@ -370,7 +372,7 @@ async def create_new_book(path: str, teacher_user=Depends(get_teacher_user)):
     create_example_book(local_path)
     return {'res': 'succ'}
 
-@admin_router.delete('/books/{path:path}', tags=['Misc'], summary='Delete a book')
+@admin_router.delete('/books/{path:path}', tags=['Misc'], summary='Delete a book', openapi_extra=since(0.1))
 async def delete_book(path: str, teacher_user=Depends(get_teacher_user)):
     _back_up_book(path)
     local_path = _sanitise_book_path(path)
@@ -383,7 +385,7 @@ async def delete_book(path: str, teacher_user=Depends(get_teacher_user)):
 ## ----------------
 ## server tools
 ## ----------------
-@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server')
+@admin_router.post('/restart-ws', tags=['Server tools'], summary='Restart the ws server', openapi_extra=since(0.1))
 async def restart_ws_server(teacher_user=Depends(get_teacher_user)):
     """Restart the ws server"""
     res = MaintenanceService().restart_ws_server()
@@ -391,13 +393,39 @@ async def restart_ws_server(teacher_user=Depends(get_teacher_user)):
         raise HTTPException(status_code=500, detail='failed to restart ws server')
     return {'res': 'succ'}
 
+
+@admin_router.post('/redeploy-server', tags=['Server tools'], summary='Redeploy the server', status_code=202, openapi_extra=since(1.0))
+async def redeploy_server(teacher_user=Depends(get_teacher_user)):
+    """Pull the latest server code, install requirements and restart both servers.
+
+    Returns immediately: the redeploy runs in the background and the API restarts at the end,
+    so expect a short outage. Poll the server version (e.g. by logging in again) to confirm it is back.
+    """
+    try:
+        log_path = MaintenanceService().redeploy_server()
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    return {'res': 'started', 'log': str(log_path)}
+
+
+@admin_router.post('/redeploy-frontend', tags=['Server tools'], summary='Redeploy the frontend', openapi_extra=since(1.0))
+async def redeploy_frontend(teacher_user=Depends(get_teacher_user)):
+    """Download the latest python-frontend GitHub release and swap it in. Reload the page afterwards."""
+    try:
+        ok, output = await asyncio.to_thread(MaintenanceService().redeploy_frontend)
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    if not ok:
+        raise HTTPException(status_code=500, detail={'error': 'frontend redeploy failed', 'output': output})
+    return {'res': 'succ', 'output': output}
+
 ## ----------------
 ## AI helpers
 ## ----------------
 class RecommendSolutionDto(BaseModel):
     guide: str
     starter_code: str
-@admin_router.post('/ai/teacher-solution-recommender', tags=['AI helpers'], summary='Generate a teacher solution')
+@admin_router.post('/ai/teacher-solution-recommender', tags=['AI helpers'], summary='Generate a teacher solution', openapi_extra=since(0.9))
 async def recommend_solution(body: RecommendSolutionDto, teacher_user=Depends(get_teacher_user)):
     """Recommend a solution to a challenge"""
     if not body.guide:
@@ -425,7 +453,7 @@ async def recommend_solution(body: RecommendSolutionDto, teacher_user=Depends(ge
 class RecommendTestsDto(BaseModel):
     guide: str
     starter_code: str
-@admin_router.post('/ai/teacher-test-recommender', tags=['AI helpers'], summary='Generate tests')
+@admin_router.post('/ai/teacher-test-recommender', tags=['AI helpers'], summary='Generate tests', openapi_extra=since(0.9))
 async def recommend_tests(body: RecommendTestsDto, teacher_user=Depends(get_teacher_user)):
     if not body.guide:
         raise HTTPException(status_code=400, detail='blank guide')

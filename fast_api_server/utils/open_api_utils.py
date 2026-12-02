@@ -1,5 +1,17 @@
 from fastapi.openapi.utils import get_openapi
 
+from shared.version import SERVER_VERSION
+
+
+def since(version: float) -> dict:
+    """Mark the server version an endpoint was introduced in.
+
+    Usage: @router.get('/foo', openapi_extra=since(1.1))
+    Rendered as a badge in the API docs.
+    """
+    return {'x-since': version}
+
+
 def customise_open_api(app):
     DESC = """
 API for storing and managing student progress with PythonSponge.
@@ -28,7 +40,7 @@ Authentication is based on JWT bearer tokens, with a single endpoint to acquire 
         
         openapi_schema = get_openapi(
             title="PythonSponge API",
-            version="0.9.1",
+            version=str(SERVER_VERSION),
             description=DESC,
             routes=app.routes,
         )
@@ -51,12 +63,17 @@ Authentication is based on JWT bearer tokens, with a single endpoint to acquire 
 
         # Inject x-badges into admin endpoints
         teacher_badge = {"name": "Teacher", "color": "purple", "position": "after"}
-        
 
-        for path in openapi_schema["paths"]:
-            if 'admin' in path:
-                for method in openapi_schema["paths"][path]:
-                    openapi_schema["paths"][path][method]["x-badges"] = [teacher_badge]
+        for path, operations in openapi_schema["paths"].items():
+            for operation in operations.values():
+                badges = []
+                if 'admin' in path:
+                    badges.append(teacher_badge)
+                since_version = operation.get("x-since")
+                if since_version is not None:
+                    badges.append({"name": f"v{since_version}+", "color": "green", "position": "after"})
+                if badges:
+                    operation["x-badges"] = badges
 
         app.openapi_schema = openapi_schema
         return app.openapi_schema

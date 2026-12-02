@@ -79,7 +79,8 @@ async def get_book_file(path: str, user=Depends(get_current_user)):
         full_path = os.path.join("books", path)
         if not os.path.exists(full_path):
             raise HTTPException(status_code=404, detail="Book not found")
-        return FileResponse(full_path)
+        # same as production: without Cache-Control, browsers cache heuristically and serve stale books after an upload
+        return FileResponse(full_path, headers={"Cache-Control": "no-cache"})
     else:
         return Response(
             content="",
